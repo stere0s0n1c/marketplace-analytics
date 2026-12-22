@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Прибыль, расходы и остатки по товарам на Ozon и Wildberries. Себестоимость по FIFO.">
+  <title>Прибыль на маркетплейсах</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%2317201c'/%3E%3Cpath d='M3 12V9h2.5v3zm3.8 0V6.5h2.5V12zm3.7 0V4H13v8z' fill='%2357c78f'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+  <header class="top">
+    <h1>Прибыль на маркетплейсах</h1>
+    <button type="button" class="btn btn-main" data-action="add">Добавить операцию</button>
+  </header>
+
+  <form class="filters" id="filters" aria-label="Период и площадка">
+    <div class="group" role="group" aria-label="Быстрый выбор периода">
+      <button type="button" data-period="all">Всё время</button>
+      <button type="button" data-period="month">Этот месяц</button>
+    </div>
+    <label class="date">с <input type="date" name="from"></label>
+    <label class="date">по <input type="date" name="to"></label>
+    <div class="group" role="group" aria-label="Площадка" id="marketplaces"></div>
+  </form>
+
+  <main id="main">
+    <p id="loading">Открываю базу…</p>
+    <div id="warning" aria-live="polite"></div>
+    <section class="result" id="result" aria-label="Итоги"></section>
+    <section id="split" aria-labelledby="split-title"></section>
+    <section id="products" aria-labelledby="products-title"></section>
+    <div class="columns">
+      <section id="stock" aria-labelledby="stock-title"></section>
+      <section id="operations" aria-labelledby="operations-title"></section>
+    </div>
+  </main>
+
+  <footer id="footer" hidden>
+    <p id="storage-note">Данные хранятся только в этом браузере.</p>
+    <p class="links">
+      <button type="button" class="link" data-action="reset">Вернуть исходные данные</button>
+      <button type="button" class="link" data-action="download">Скачать базу SQLite</button>
+    </p>
+    <details>
+      <summary>SQL-запрос таблицы «Товары и площадки»</summary>
+      <pre id="sql"></pre>
+    </details>
+  </footer>
+
+  <dialog id="details" aria-labelledby="details-title"></dialog>
+
+  <dialog id="add" aria-labelledby="add-title">
+    <form id="add-form">
+      <div class="dialog-head">
+        <h2 id="add-title">Новая операция</h2>
+        <button type="button" class="close" data-action="close" aria-label="Закрыть">×</button>
+      </div>
+      <fieldset class="switch">
+        <legend class="hidden">Что добавить</legend>
+        <label><input type="radio" name="type" value="sale" checked><span>Продажа</span></label>
+        <label><input type="radio" name="type" value="receipt"><span>Поступление</span></label>
+      </fieldset>
+      <div class="fields">
+        <label class="wide">Товар<select name="product" required></select></label>
+        <label class="wide" data-for="new-product">Название нового товара<input type="text" name="newProduct" maxlength="80" autocomplete="off"></label>
+        <label>Дата<input type="date" name="date" required></label>
+        <label data-for="sale">Площадка<select name="marketplace"></select></label>
+        <label>Количество, шт.<input type="number" name="qty" min="1" step="1" inputmode="numeric" required></label>
+        <label><span id="price-label">Цена за единицу, ₽</span><input type="number" name="price" min="0" step="0.01" inputmode="decimal" required></label>
+      </div>
+      <fieldset class="fields" data-for="sale">
+        <legend>Расходы на всю продажу, ₽</legend>
+        <label>Комиссия<input type="number" name="commission" min="0" step="0.01" inputmode="decimal" placeholder="0"></label>
+        <label>Логистика<input type="number" name="logistics" min="0" step="0.01" inputmode="decimal" placeholder="0"></label>
+        <label>Реклама<input type="number" name="ads" min="0" step="0.01" inputmode="decimal" placeholder="0"></label>
+      </fieldset>
+      <p class="error" id="add-error" role="alert" hidden></p>
+      <div class="dialog-actions">
+        <button type="submit" class="btn btn-main">Сохранить</button>
+        <button type="button" class="btn" data-action="close">Отмена</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div id="toast" role="status" aria-live="polite"></div>
+
+  <script src="vendor/sql-wasm-inline.js"></script>
+  <script src="src/fifo.js"></script>
+  <script src="src/schema.js"></script>
+  <script src="src/store.js"></script>
+  <script src="src/app.js"></script>
+</body>
+</html>
