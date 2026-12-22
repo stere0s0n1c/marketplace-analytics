@@ -3,7 +3,6 @@
   "version": "1.0.0",
   "description": "Прототип управленческой аналитики для продаж на Ozon и Wildberries",
   "private": true,
-  "license": "MIT",
   "engines": { "node": ">=20" },
-  "scripts": { "test": "node --test \"test/**/*.test.js\"" }
+  "scripts": { "test": "node --test test/fifo.test.js test/store.test.js" }
 }

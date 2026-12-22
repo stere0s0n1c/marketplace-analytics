@@ -59,9 +59,11 @@ CREATE TABLE expenses (
 CREATE TABLE returns (
   id          INTEGER PRIMARY KEY,
   sale_id     INTEGER NOT NULL REFERENCES sales(id),
+  external_id TEXT    NOT NULL,
   returned_on TEXT    NOT NULL,
   qty         INTEGER NOT NULL CHECK (qty > 0),
-  restocked   INTEGER NOT NULL DEFAULT 1 CHECK (restocked IN (0, 1))
+  restocked   INTEGER NOT NULL DEFAULT 1 CHECK (restocked IN (0, 1)),
+  UNIQUE (sale_id, external_id)
 );
 
 -- Результат FIFO: какая партия ушла на какую продажу. Пересобирается целиком.

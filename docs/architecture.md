@@ -63,7 +63,7 @@ erDiagram
   receipts     { int id PK  int product_id FK  date received_on  int qty  int unit_cost }
   sales        { int id PK  int listing_id FK  text external_id  date sold_on  int qty  int unit_price }
   expenses     { int id PK  int sale_id FK  text kind  int amount }
-  returns      { int id PK  int sale_id FK  date returned_on  int qty  bool restocked }
+  returns      { int id PK  int sale_id FK  text external_id  date returned_on  int qty  bool restocked }
   allocations  { int id PK  int sale_id FK  int receipt_id FK  int qty  int unit_cost }
 ```
 

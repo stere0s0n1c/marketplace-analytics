@@ -33,6 +33,31 @@ test('фильтр по периоду не меняет себестоимос�
   assert.equal(totals.profit, rub(200));
 });
 
+test('фильтр по площадке оставляет только её продажи, а остаток общий', async () => {
+  const store = await newStore();
+  const onlyWb = { ...ALL, marketplace: 'wb' };
+  const totals = store.totals(onlyWb);
+  assert.deepEqual([totals.revenue, totals.profit, totals.stock_value], [rub(1500), rub(200), rub(2800)]);
+  assert.deepEqual(store.sales(onlyWb).map((sale) => sale.marketplace_code), ['wb']);
+  assert.equal(store.report(onlyWb).length, 1);
+});
+
+test('расходы новой продажи попадают каждый в свою строку и вычитаются из прибыли', async () => {
+  const store = await newStore();
+  store.addSale({
+    date: '2026-12-08', marketplace: 'ozon', product: 'Товар Б', qty: 1, unitPrice: rub(1200),
+    commission: rub(120), logistics: rub(70), ads: rub(10),
+  });
+  const totals = store.totals(ALL);
+  assert.deepEqual([totals.commission, totals.logistics, totals.ads], [rub(690 + 120), rub(270 + 70), rub(330 + 10)]);
+  const sale = store.sales(ALL).at(-1);
+  assert.deepEqual(
+    [sale.commission, sale.logistics, sale.ads, sale.expenses, sale.cost, sale.profit],
+    [rub(120), rub(70), rub(10), rub(200), rub(600), rub(400)]
+  );
+  assert.equal(totals.profit, rub(1610 + 400));
+});
+
 test('остаток показывается на конец выбранного периода', async () => {
   const store = await newStore();
   const valueOn = (to) => store.totals({ ...ALL, to }).stock_value;
@@ -107,6 +132,14 @@ test('неверные данные не попадают в базу', async ()
     assert.throws(() => store.addReceipt({ ...good, ...bad }), undefined, JSON.stringify(bad));
   }
   assert.equal(store.stock(ALL.to).length, 3);
+});
+
+test('повреждённый файл базы распознаётся', async () => {
+  const bytes = (await newStore()).export();
+  const broken = async (data) => (await newStore(data)).check();
+  await assert.rejects(broken(new TextEncoder().encode('это не база')));
+  await assert.rejects(broken(bytes.slice(0, 20000)));
+  await broken(bytes);
 });
 
 test('сохранённая база открывается с теми же цифрами', async () => {

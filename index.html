@@ -22,6 +22,7 @@
     <label class="date">с <input type="date" name="from"></label>
     <label class="date">по <input type="date" name="to"></label>
     <div class="group" role="group" aria-label="Площадка" id="marketplaces"></div>
+    <p class="error" id="period-error" role="alert" hidden>Начало периода позже конца. Показан прежний период.</p>
   </form>
 
   <main id="main">
@@ -41,6 +42,7 @@
     <p class="links">
       <button type="button" class="link" data-action="reset">Вернуть исходные данные</button>
       <button type="button" class="link" data-action="download">Скачать базу SQLite</button>
+      <a class="link" href="https://github.com/stere0s0n1c/marketplace-analytics">Код и документы на GitHub</a>
     </p>
     <details>
       <summary>SQL-запрос таблицы «Товары и площадки»</summary>

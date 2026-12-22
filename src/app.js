@@ -32,6 +32,8 @@
   let SQL;
   let store;
   let beforeChange; // копия базы до последнего изменения, для кнопки «Отменить»
+  let knownData; // что лежало в хранилище, когда эта вкладка читала или писала его последний раз
+  let pressedOutside = false;
   let toastTimer;
   let resetTimer;
 
@@ -46,6 +48,8 @@
   const cents = new Intl.NumberFormat('ru-RU', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const amount = (kopecks) => minus((kopecks % 100 ? cents : whole).format(kopecks / 100));
   const money = (kopecks) => amount(kopecks) + '\u00a0₽';
+  // Крупные суммы в заголовках без копеек, точные стоят в таблице и расшифровке
+  const headline = (kopecks) => (Math.abs(kopecks) < 1e7 ? money(kopecks) : money(Math.round(kopecks / 100) * 100));
   const pieces = (qty) => whole.format(qty) + '\u00a0шт.';
   const tenth = new Intl.NumberFormat('ru-RU', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
   const percent = (value) => (value === null ? 'нет' : minus(tenth.format(value)) + '%');
@@ -78,19 +82,43 @@
   /* Хранение в браузере */
   function load() {
     try {
-      const saved = localStorage.getItem(STORAGE_KEY);
-      if (saved) return new Store(SQL, Uint8Array.from(atob(saved), (char) => char.charCodeAt(0)));
+      knownData = localStorage.getItem(STORAGE_KEY);
+      if (knownData) {
+        const saved = new Store(SQL, Uint8Array.from(atob(knownData), (char) => char.charCodeAt(0)));
+        saved.check();
+        return saved;
+      }
     } catch (error) {
-      console.warn('Сохранённая база не открылась, беру исходные данные', error);
+      console.info('Сохранённая база не прочиталась:', error.message);
+      toast('Сохранённые данные не прочитались, поэтому показаны исходные.');
     }
     return new Store(SQL);
+  }
+
+  /** Если данные изменила другая вкладка, берём их. Возвращает true, когда пришлось обновиться. */
+  function refresh() {
+    try {
+      if (localStorage.getItem(STORAGE_KEY) === knownData) return false;
+    } catch {
+      return false;
+    }
+    store = load();
+    beforeChange = undefined;
+    return true;
+  }
+
+  function refreshScreen() {
+    if (!refresh()) return;
+    render();
+    toast('Данные изменились в другой вкладке, цифры обновлены.');
   }
 
   function save() {
     try {
       let text = '';
       for (const byte of store.export()) text += String.fromCharCode(byte);
-      localStorage.setItem(STORAGE_KEY, btoa(text));
+      knownData = btoa(text);
+      localStorage.setItem(STORAGE_KEY, knownData);
     } catch (error) {
       $('#storage-note').textContent = 'Браузер не разрешил сохранить данные: после перезагрузки вернутся исходные.';
     }
@@ -116,8 +144,10 @@
 
   function renderFilters() {
     const form = $('#filters');
-    form.from.value = state.from;
-    form.to.value = state.to;
+    for (const name of ['from', 'to']) {
+      if (document.activeElement !== form[name]) form[name].value = state[name]; // не мешаем набирать дату
+    }
+    $('#period-error').hidden = true;
     const [monthStart, monthEnd] = currentMonth();
     const period = !state.from && !state.to ? 'all' : state.from === monthStart && state.to === monthEnd ? 'month' : '';
     for (const button of $$('[data-period]')) button.setAttribute('aria-pressed', button.dataset.period === period);
@@ -127,12 +157,19 @@
   }
 
   function renderWarning(totals) {
-    const missing = store.report(filter(), 'product').filter((row) => row.qty_without_cost);
+    const missing = new Map(); // товар → сколько штук и к какой дате нужна закупка
+    for (const sale of store.sales(filter())) {
+      if (!sale.qty_without_cost) continue;
+      const item = missing.get(sale.product) || { qty: 0, date: sale.sold_on };
+      item.qty += sale.qty_without_cost;
+      missing.set(sale.product, item);
+    }
+    const [first] = missing;
     const html = totals.qty_without_cost
       ? `<div class="warn">
-          <p><b>Не хватает закупки:</b> ${missing.map((row) => `${esc(row.product)} (${pieces(row.qty_without_cost)})`).join(', ')}.
+          <p><b>Не хватает закупки:</b> ${[...missing].map(([name, item]) => `${esc(name)} (${pieces(item.qty)}, поступление нужно не позже ${date(item.date)})`).join(', ')}.
           Себестоимость этих штук неизвестна и не вычтена, поэтому прибыль завышена.</p>
-          <button type="button" class="btn" data-action="add-receipt" data-product="${esc(missing[0].product)}">Добавить поступление</button>
+          <button type="button" class="btn" data-action="add-receipt" data-product="${esc(first[0])}" data-date="${first[1].date}">Добавить поступление</button>
         </div>`
       : '';
     // Блок читают программы экранного доступа, поэтому меняем его, только когда изменился текст
@@ -153,15 +190,15 @@
     $('#result').innerHTML = `
       <div>
         <p class="label">${t.profit < 0 ? 'Убыток' : 'Прибыль'} ${periodText()}${state.marketplace === 'all' ? '' : ', ' + esc(marketplaceName(state.marketplace))}</p>
-        <button type="button" class="figure figure-main ${profitClass(t)}" data-details="profit" data-figure="profit">${money(t.profit)}</button>
+        <button type="button" class="figure figure-main ${profitClass(t)}" data-details="profit" data-figure="profit">${headline(t.profit)}</button>
         <p class="story">${story(t)}</p>
         <p class="note">Нажмите на любую цифру, чтобы увидеть, из чего она сложилась.</p>
       </div>
       <div class="figures">
-        ${figure('revenue', money(t.revenue), `продано ${pieces(t.qty)}`)}
+        ${figure('revenue', headline(t.revenue), `продано ${pieces(t.qty)}`)}
         ${figure('margin', percent(t.margin), 'доля прибыли в выручке')}
-        ${figure('expenses', money(t.expenses), t.revenue ? `${share(t.expenses, t.revenue)} выручки` : 'комиссия, реклама, логистика')}
-        ${figure('stock', money(t.stock_value), `${pieces(t.stock_qty)} ${stockDate}${state.marketplace === 'all' ? '' : ', общие для всех площадок'}`)}
+        ${figure('expenses', headline(t.expenses), t.revenue ? `${share(t.expenses, t.revenue)} выручки` : 'комиссия, реклама, логистика')}
+        ${figure('stock', headline(t.stock_value), `${pieces(t.stock_qty)} ${stockDate}${state.marketplace === 'all' ? '' : ', общие для всех площадок'}`)}
       </div>`;
   }
 
@@ -205,7 +242,7 @@
       <ul class="split">${parts
         .map(([key, name, value]) => `
         <li><button type="button" data-details="${key}">
-          <i class="color-${key}"></i><span>${name}</span><span class="number">${money(value)}</span>
+          <i class="color-${key}"></i><span>${name}</span><span class="number">${headline(value)}</span>
           <span class="share">${share(value, t.revenue)}</span>
         </button></li>`)
         .join('')}</ul>`;
@@ -380,12 +417,12 @@
   }
 
   /* Добавление операции */
-  function openAdd(type = 'sale', product) {
+  function openAdd(type = 'sale', product, day = today()) {
     const form = $('#add-form');
     form.reset();
     form.type.value = type;
     form.date.max = today();
-    form.date.value = today();
+    form.date.value = day;
     form.marketplace.innerHTML = store.marketplaces().map((m) => `<option value="${esc(m.code)}">${esc(m.name)}</option>`).join('');
     if (state.marketplace !== 'all') form.marketplace.value = state.marketplace;
     syncAddForm(product);
@@ -399,12 +436,14 @@
     const names = store.products();
     form.product.innerHTML =
       names.map((name) => `<option value="${esc(name)}">${esc(name)}</option>`).join('') +
-      (isSale ? '' : `<option value="${NEW_PRODUCT}">Новый товар…</option>`);
-    form.product.value = names.includes(selected) || (!isSale && selected === NEW_PRODUCT) ? selected : names[0];
+      `<option value="${NEW_PRODUCT}">Новый товар…</option>`;
+    form.product.value = names.includes(selected) || selected === NEW_PRODUCT ? selected : names[0] || NEW_PRODUCT;
     const isNew = form.product.value === NEW_PRODUCT;
     for (const node of $$('[data-for="sale"]', form)) node.hidden = !isSale;
     $('[data-for="new-product"]', form).hidden = !isNew;
     form.newProduct.required = isNew;
+    // Скрытые поля не должны мешать сохранению
+    for (const field of $$('input, select', form)) if (field.name !== 'type') field.disabled = Boolean(field.closest('[hidden]'));
     $('#price-label').textContent = isSale ? 'Цена за единицу, ₽' : 'Цена закупки за единицу, ₽';
     $('#add-error').hidden = true;
   }
@@ -419,6 +458,7 @@
       product: form.product.value === NEW_PRODUCT ? form.newProduct.value : form.product.value,
       qty: form.qty.valueAsNumber,
     };
+    refresh(); // операция ляжет поверх свежих данных, если их успела изменить другая вкладка
     const before = store.totals(filter());
     const copy = store.export();
     try {
@@ -451,11 +491,19 @@
   }
 
   function remove(kind, id) {
+    if (refresh()) return askAgain();
     const before = store.totals(filter());
     beforeChange = store.export();
     if (kind === 'sale') store.removeSale(id);
     else store.removeReceipt(id);
     changed(kind === 'sale' ? 'Продажа удалена.' : 'Поступление удалено.', before);
+    $('#toast [data-action="undo"]').focus();
+    return undefined;
+  }
+
+  function askAgain() {
+    render();
+    toast('Данные изменились в другой вкладке. Проверьте цифры и повторите.');
   }
 
   /** Сохраняет, перерисовывает и говорит, что именно изменилось. */
@@ -474,10 +522,12 @@
       <button type="button" data-action="undo">Отменить</button>`);
   }
 
+  /** Сообщение с кнопкой остаётся, пока его не закроют или не сменит следующее. */
   function toast(html) {
     clearTimeout(toastTimer);
-    $('#toast').innerHTML = html;
-    toastTimer = setTimeout(() => { $('#toast').innerHTML = ''; }, 9000);
+    const hasButton = html.includes('<button');
+    $('#toast').innerHTML = html && `<p>${html}</p>${hasButton ? '<button type="button" class="close" data-action="hide-toast" aria-label="Закрыть сообщение">×</button>' : ''}`;
+    if (html && !hasButton) toastTimer = setTimeout(() => toast(''), 6000);
   }
 
   /* События */
@@ -488,15 +538,20 @@
 
   const actions = {
     add: () => openAdd(),
-    'add-receipt': (button) => openAdd('receipt', button.dataset.product),
+    'add-receipt': (button) => openAdd('receipt', button.dataset.product, button.dataset.date),
+    'hide-toast': () => toast(''),
     close: (button) => button.closest('dialog').close(),
     'remove-sale': (button) => remove('sale', Number(button.dataset.id)),
     'remove-receipt': (button) => remove('receipt', Number(button.dataset.id)),
     undo: () => {
+      if (refresh() || !beforeChange) return askAgain();
       store = new Store(SQL, beforeChange);
+      beforeChange = undefined;
       save();
       render();
       toast('Изменение отменено.');
+      $('#operations [aria-pressed="true"]').focus({ preventScroll: true });
+      return undefined;
     },
     'show-all': () => {
       Object.assign(state, { from: '', to: '', marketplace: 'all' });
@@ -520,6 +575,8 @@
       }
       calmReset(button);
       store = new Store(SQL);
+      beforeChange = undefined;
+      knownData = null;
       try { localStorage.removeItem(STORAGE_KEY); } catch { /* хранилище недоступно, сбрасывать нечего */ }
       render();
       toast('Исходные данные возвращены.');
@@ -532,7 +589,7 @@
   }
 
   function onClick(event) {
-    if (event.target instanceof HTMLDialogElement) return event.target.close(); // щелчок мимо окна
+    if (event.target.id === 'details' && pressedOutside) return event.target.close();
     const button = event.target.closest('button');
     if (!button) return undefined;
     const { action, details, period, marketplace, group, sort, tab } = button.dataset;
@@ -557,10 +614,21 @@
     $$(`[data-${name}]`).find((node) => node.dataset[name] === value)?.focus({ preventScroll: true });
   }
 
+  /** Нажали мимо окна или внутри него: отступы окна браузер тоже считает самим окном. */
+  function onPointerDown(event) {
+    const box = event.target instanceof HTMLDialogElement && event.target.getBoundingClientRect();
+    pressedOutside = Boolean(box) && (event.clientX < box.left || event.clientX > box.right || event.clientY < box.top || event.clientY > box.bottom);
+  }
+
   function onPeriodChange(event) {
-    const form = event.currentTarget;
-    [state.from, state.to] = [form.from.value, form.to.value];
-    if (state.from && state.to && state.from > state.to) [state.from, state.to] = [state.to, state.from];
+    const { from, to } = event.currentTarget;
+    // Пока год набирают с клавиатуры, браузер отдаёт даты вроде 0002-12-06: ждём полную
+    if ([from.value, to.value].some((value) => value && value < '2000')) return;
+    if (from.value && to.value && from.value > to.value) {
+      $('#period-error').hidden = false;
+      return;
+    }
+    [state.from, state.to] = [from.value, to.value];
     render();
   }
 
@@ -575,7 +643,10 @@
     }
     $('#loading').remove();
     $('#footer').hidden = false;
+    document.addEventListener('pointerdown', onPointerDown);
     document.addEventListener('click', onClick);
+    window.addEventListener('storage', refreshScreen);
+    window.addEventListener('focus', refreshScreen);
     $('#filters').addEventListener('change', onPeriodChange);
     $('#filters').addEventListener('submit', (event) => event.preventDefault());
     $('#add-form').addEventListener('submit', submitAdd);

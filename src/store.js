@@ -178,6 +178,15 @@
       return this.all('SELECT code, name FROM marketplaces ORDER BY id');
     }
 
+    /** Бросает ошибку, если сохранённый файл повреждён или в нём нет нужных таблиц. */
+    check() {
+      const [{ quick_check: result }] = this.all('PRAGMA quick_check');
+      if (result !== 'ok') throw new Error(result);
+      const everything = { from: '0001-01-01', to: '9999-12-31', marketplace: 'all' };
+      this.totals(everything);
+      this.sales(everything);
+    }
+
     /** Файл базы целиком. После export() sql.js сбрасывает настройки, возвращаем проверку связей. */
     export() {
       const bytes = this.db.export();
